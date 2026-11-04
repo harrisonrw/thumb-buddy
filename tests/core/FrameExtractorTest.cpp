@@ -101,3 +101,39 @@ TEST(FrameExtractor, Fixture8BitTimestamps) {
     EXPECT_DOUBLE_EQ((*frames)[0].timestamp, 0.0);
     EXPECT_DOUBLE_EQ((*frames)[1].timestamp, 0.48);
 }
+
+TEST(FrameExtractor, FixtureSAR) {
+    std::string error;
+    std::optional<std::vector<thumbbuddy::Frame>> frames = extractFixtureFrames("fixture-sar.mp4", 0.5, error);
+    ASSERT_TRUE(frames.has_value()) << error;
+    ASSERT_EQ(frames.value().size(), 2u);
+
+    EXPECT_EQ((*frames)[0].image.width, 640u);
+    EXPECT_EQ((*frames)[0].image.height, 240u);
+
+    EXPECT_EQ(hashFrames(*frames), 16015479410296126177ull) << "fixture-sar.mp4 pixels changed: swscale output differs on this platform";
+}
+
+TEST(FrameExtractor, FixtureSARUnknown) {
+    std::string error;
+    std::optional<std::vector<thumbbuddy::Frame>> frames = extractFixtureFrames("fixture-sar-unknown.mp4", 0.5, error);
+    ASSERT_TRUE(frames.has_value()) << error;
+    ASSERT_EQ(frames.value().size(), 2u);
+
+    EXPECT_EQ((*frames)[0].image.width, 360u);
+    EXPECT_EQ((*frames)[0].image.height, 240u);
+
+    EXPECT_EQ(hashFrames(*frames), 9300760838351494198ull) << "fixture-sar-unknown.mp4 pixels changed: swscale output differs on this platform";
+}
+
+TEST(FrameExtractor, FixtureSAROdd) {
+    std::string error;
+    std::optional<std::vector<thumbbuddy::Frame>> frames = extractFixtureFrames("fixture-sar-odd.mp4", 0.5, error);
+    ASSERT_TRUE(frames.has_value()) << error;
+    ASSERT_EQ(frames.value().size(), 2u);
+
+    EXPECT_EQ((*frames)[0].image.width, 482u);
+    EXPECT_EQ((*frames)[0].image.height, 240u);
+
+    EXPECT_EQ(hashFrames(*frames), 171048779443449084ull) << "fixture-sar-odd.mp4 pixels changed: swscale output differs on this platform";
+}

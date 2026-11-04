@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <cmath>
+#include <algorithm>
 #include <utility>
 #include <thumbbuddy/FrameExtractor.h>
 #include "ffmpeg/Wrappers.h"
@@ -67,12 +68,20 @@ namespace thumbbuddy {
             // Convert to seconds.
             double frameTimestamp = static_cast<double>(timestamp) * av_q2d(stream->time_base);
 
+            // Non-square pixels keep the height and scale the width by the SAR (rounded down to an even number).
+            // An unknown SAR (0/1) falls back to square pixels.
+            AVRational sampleAspectRatio = av_guess_sample_aspect_ratio(formatContext.get(), stream, decoded);
+            int displayWidth = decoded->width;
+            if (sampleAspectRatio.num > 0 && sampleAspectRatio.den > 0) {
+                displayWidth = std::max(static_cast<int>(std::lrint(decoded->width * av_q2d(sampleAspectRatio))) & ~1, 1);
+            }
+
             // Create the Image Buffer.
 
-            std::uint32_t stride = static_cast<std::uint32_t>(decoded->width) * 4; // 4 Bytes Per Pixel
+            std::uint32_t stride = static_cast<std::uint32_t>(displayWidth) * 4; // 4 Bytes Per Pixel
 
             ImageBuffer imageBuffer {
-                .width = static_cast<std::uint32_t>(decoded->width),
+                .width = static_cast<std::uint32_t>(displayWidth),
                 .height = static_cast<std::uint32_t>(decoded->height),
                 .stride = stride,
                 .pixelFormat = PixelFormat::RGBA8
@@ -91,7 +100,7 @@ namespace thumbbuddy {
             }
             destination->format = AV_PIX_FMT_RGBA;
             destination->color_range = AVCOL_RANGE_JPEG;
-            destination->width = decoded->width;
+            destination->width = displayWidth;
             destination->height = decoded->height;
             destination->data[0] = imageBuffer.pixels.data();
             destination->linesize[0] = static_cast<int>(stride);
