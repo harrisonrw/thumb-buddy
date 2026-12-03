@@ -4,13 +4,16 @@
 
 #include <thumbbuddy/FrameExtractor.h>
 #include <thumbbuddy/Frame.h>
+#include "ImageRotation.h"
 #include <gtest/gtest.h>
 
 #include <filesystem>
 #include <fstream>
 #include <vector>
 #include <optional>
+#include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <span>
 #include <string>
 
@@ -31,7 +34,21 @@ namespace {
         return hash;
     }
 
-    std::optional<std::vector<thumbbuddy::Frame>> extractFixtureFrames(const char *name, double interval, std::string error) {
+    // Mean absolute difference per byte between two images of the same size.
+    double meanAbsoluteDifference(const thumbbuddy::ImageBuffer &a, const thumbbuddy::ImageBuffer &b) {
+        EXPECT_EQ(a.pixels.size(), b.pixels.size());
+        const std::size_t size = std::min(a.pixels.size(), b.pixels.size());
+        if (size == 0) {
+            return 0.0;
+        }
+        double total = 0.0;
+        for (std::size_t i = 0; i < size; i++) {
+            total += std::abs(static_cast<int>(a.pixels[i]) - static_cast<int>(b.pixels[i]));
+        }
+        return total / static_cast<double>(size);
+    }
+
+    std::optional<std::vector<thumbbuddy::Frame>> extractFixtureFrames(const char *name, double interval, std::string &error) {
         const std::filesystem::path path = std::filesystem::path { THUMBBUDDY_FIXTURES_DIR } / name;
 
         std::optional<thumbbuddy::FrameExtractor> extractor = thumbbuddy::FrameExtractor::open(path, &error);
@@ -136,4 +153,52 @@ TEST(FrameExtractor, FixtureSAROdd) {
     EXPECT_EQ((*frames)[0].image.height, 240u);
 
     EXPECT_EQ(hashFrames(*frames), 171048779443449084ull) << "fixture-sar-odd.mp4 pixels changed: swscale output differs on this platform";
+}
+
+TEST(FrameExtractor, FixtureRotated) {
+    // fixture-rotated.mp4 stores the same frames as fixture-8bit.mp4, with a display matrix that rotates them
+    // 90 degrees counterclockwise (270 clockwise).
+    std::string error;
+    std::optional<std::vector<thumbbuddy::Frame>> frames = extractFixtureFrames("fixture-rotated.mp4", 0.5, error);
+    ASSERT_TRUE(frames.has_value()) << error;
+    ASSERT_EQ(frames.value().size(), 2u);
+
+    EXPECT_EQ((*frames)[0].image.width, 240u);
+    EXPECT_EQ((*frames)[0].image.height, 320u);
+
+    // Each frame must be the matching 8-bit frame turned 270 clockwise. This checks the direction, which a hash
+    // recorded from this code's own output cannot.
+    std::optional<std::vector<thumbbuddy::Frame>> unrotated = extractFixtureFrames("fixture-8bit.mp4", 0.5, error);
+    ASSERT_TRUE(unrotated.has_value()) << error;
+    ASSERT_EQ(unrotated.value().size(), frames.value().size());
+    for (std::size_t i = 0; i < frames->size(); i++) {
+        const thumbbuddy::ImageBuffer expected =
+            thumbbuddy::detail::rotate((*unrotated)[i].image, thumbbuddy::detail::Rotation::clockwise270);
+        EXPECT_EQ((*frames)[i].image.pixels, expected.pixels) << "frame " << i;
+    }
+
+    EXPECT_EQ(hashFrames(*frames), 12200905051299851930ull) << "fixture-rotated.mp4 pixels changed: swscale output differs on this platform";
+}
+
+TEST(FrameExtractor, FixtureRotatedUpright) {
+    // fixture-rotated-upright.mp4 stores sideways 240x320 frames, like a phone's portrait video, with a display
+    // matrix that turns them upright.
+    std::string error;
+    std::optional<std::vector<thumbbuddy::Frame>> frames = extractFixtureFrames("fixture-rotated-upright.mp4", 0.5, error);
+    ASSERT_TRUE(frames.has_value()) << error;
+    ASSERT_EQ(frames.value().size(), 2u);
+
+    EXPECT_EQ((*frames)[0].image.width, 320u);
+    EXPECT_EQ((*frames)[0].image.height, 240u);
+
+    // The frames were re-encoded after being turned, so they can't match fixture-8bit.mp4 exactly, but they
+    // should be close. Upright, the mean difference is about 2 levels per byte. Upside down, it is about 170.
+    std::optional<std::vector<thumbbuddy::Frame>> upright = extractFixtureFrames("fixture-8bit.mp4", 0.5, error);
+    ASSERT_TRUE(upright.has_value()) << error;
+    ASSERT_EQ(upright.value().size(), frames.value().size());
+    for (std::size_t i = 0; i < frames->size(); i++) {
+        EXPECT_LT(meanAbsoluteDifference((*frames)[i].image, (*upright)[i].image), 8.0) << "frame " << i;
+    }
+
+    EXPECT_EQ(hashFrames(*frames), 4389466216455409163ull) << "fixture-rotated-upright.mp4 pixels changed: swscale output differs on this platform";
 }

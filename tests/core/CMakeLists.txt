@@ -7,6 +7,7 @@ add_executable(
         FrameTest.cpp
         LoggingTest.cpp
         ImageBufferTest.cpp
+        ImageRotationTest.cpp
         MediaInfoTest.cpp
         MediaReaderTest.cpp
 )
@@ -17,6 +18,12 @@ target_link_libraries(
         ThumbBuddy::core
         GTest::gtest_main
         PkgConfig::FFMPEG
+)
+
+target_include_directories(
+        thumbbuddy_core_tests
+        PRIVATE
+        ${PROJECT_SOURCE_DIR}/core/src
 )
 
 target_compile_definitions(thumbbuddy_core_tests PRIVATE

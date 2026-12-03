@@ -33,6 +33,7 @@ target_sources(
         src/ffmpeg/Wrappers.cpp
         src/ImageWriter.cpp
         src/FrameAnalyzer.cpp
+        src/ImageRotation.cpp
         src/FrameExtractor.cpp
         src/ThumbnailGenerator.cpp
         src/MediaReader.cpp

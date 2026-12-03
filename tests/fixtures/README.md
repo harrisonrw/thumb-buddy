@@ -12,9 +12,12 @@ as binary to stop git from altering them.
 | `fixture-sar.mp4` | H.264 High | 320x240, SAR 2:1 | `yuv420p` | 25 at 25 fps (1 s) | Non-square pixels: displays at 640x240 |
 | `fixture-sar-unknown.mp4` | H.264 High | 360x240, no SAR | `yuv420p` | 25 at 25 fps (1 s) | Unknown SAR treated as square pixels |
 | `fixture-sar-odd.mp4` | H.264 High | 322x240, SAR 3:2 | `yuv420p` | 25 at 25 fps (1 s) | Odd display width rounded down to even: displays at 482x240 |
+| `fixture-rotated.mp4` | H.264 High | 320x240, rotated 90° counterclockwise | `yuv420p` | 25 at 25 fps (1 s) | Display rotation: displays at 240x320 |
+| `fixture-rotated-upright.mp4` | H.264 High | 240x320, rotated 90° counterclockwise | `yuv420p` | 25 at 25 fps (1 s) | Display rotation on sideways frames, like phone video: displays upright at 320x240 |
 
 All clips leave color space and range unsignaled, so the tests also exercise
-the defaults from F6. At 240 lines that means BT.601, limited range.
+the defaults from F6. All of them are under 720 lines, so that means BT.601,
+limited range.
 
 Frames are 0.04 s apart, so there is no frame at exactly 0.5 s. A request for
 0.5 s must return the frame at 0.48 s (the greatest timestamp at or before the
@@ -71,6 +74,45 @@ ffmpeg -f lavfi -i testsrc2=size=322x240:rate=25:duration=1 \
 ```
 
 A SAR such as 321:320 does not work here. When encoded, the file is tagged 1:1.
+
+`fixture-rotated.mp4` is a copy of `fixture-8bit.mp4` with a display matrix
+added. It is not re-encoded, so its stored frames are identical to the 8-bit
+clip's. Only the metadata tells a player to rotate it.
+
+```sh
+ffmpeg -display_rotation 90 -i fixture-8bit.mp4 -c copy -bitexact fixture-rotated.mp4
+```
+
+`-display_rotation` is an input option, so it goes before `-i`. The angle is
+counterclockwise, so 90 here is 270 clockwise, the `Rotation::clockwise270` case.
+ffprobe reports it as `rotation=90`. A player turns the 320x240 frame on its
+side, so it displays at 240x320.
+
+To compare the stored frames with `fixture-8bit.mp4`, pass `-noautorotate`.
+Without it, ffmpeg rotates the frames while decoding them.
+
+The rotated frame is on its side because the stored frames were already
+upright. A display matrix doesn't say "put this upright". It says "rotate the
+stored frame by this much", and a player has no way to know which way up the
+content is.
+
+`fixture-rotated-upright.mp4` is stored the way a phone records portrait video:
+the frames are sideways, and the rotation turns them upright. The pattern is
+drawn at 320x240, turned 90° clockwise to 240x320, and encoded. The same 90°
+counterclockwise rotation as `fixture-rotated.mp4` is then added, so a player
+shows it upright at 320x240.
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=320x240:rate=25:duration=1 \
+  -vf transpose=clock -c:v libx264 -pix_fmt yuv420p -bitexact stored.mp4
+
+ffmpeg -display_rotation 90 -i stored.mp4 -c copy -bitexact fixture-rotated-upright.mp4
+```
+
+`stored.mp4` is an intermediate file and is not committed. Because the frames
+are re-encoded after the turn, they don't match `fixture-8bit.mp4` byte for
+byte, so a test can't compare the two directly the way it can for
+`fixture-rotated.mp4`.
 
 ## Changing a fixture
 

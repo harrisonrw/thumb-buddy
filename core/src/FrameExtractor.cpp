@@ -7,10 +7,12 @@
 #include <algorithm>
 #include <utility>
 #include <thumbbuddy/FrameExtractor.h>
+#include "ImageRotation.h"
 #include "ffmpeg/Wrappers.h"
 
 extern "C" {
     #include <libavutil/pixdesc.h>
+    #include <libavutil/display.h>
 }
 
 namespace {
@@ -71,24 +73,51 @@ namespace thumbbuddy {
             // Non-square pixels keep the height and scale the width by the SAR (rounded down to an even number).
             // An unknown SAR (0/1) falls back to square pixels.
             AVRational sampleAspectRatio = av_guess_sample_aspect_ratio(formatContext.get(), stream, decoded);
-            int displayWidth = decoded->width;
+            int scaledWidth = decoded->width;
+            int scaledHeight = decoded->height;
             if (sampleAspectRatio.num > 0 && sampleAspectRatio.den > 0) {
-                displayWidth = std::max(static_cast<int>(std::lrint(decoded->width * av_q2d(sampleAspectRatio))) & ~1, 1);
+                scaledWidth = std::max(static_cast<int>(std::lrint(decoded->width * av_q2d(sampleAspectRatio))) & ~1, 1);
             }
 
-            // Create the Image Buffer.
+            // Handle Rotation.
+            const std::int32_t *matrix = nullptr;
+            if (const AVFrameSideData *sideData = av_frame_get_side_data(decoded, AV_FRAME_DATA_DISPLAYMATRIX)) {
+                if (sideData->size >= sizeof(std::int32_t) * 9) {
+                    matrix = reinterpret_cast<const std::int32_t *>(sideData->data);
+                }
+            } else if (const AVPacketSideData *packetSideData = av_packet_side_data_get(stream->codecpar->coded_side_data, stream->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX)) {
+                if (packetSideData->size >= sizeof(std::int32_t) * 9) {
+                    matrix = reinterpret_cast<const std::int32_t *>(packetSideData->data);
+                }
+            }
 
-            std::uint32_t stride = static_cast<std::uint32_t>(displayWidth) * 4; // 4 Bytes Per Pixel
+            detail::Rotation rotation = detail::Rotation::none;
+            if (matrix) {
+                // Turn the angle into 0, 90, 180 or 270 clockwise.
+                // Other angles, including a degenerate matrix (NaN), are treated as no rotation.
+                double theta = -std::round(av_display_rotation_get(matrix));
+                theta -= 360 * std::floor(theta / 360 + 0.9 / 360);
 
-            ImageBuffer imageBuffer {
-                .width = static_cast<std::uint32_t>(displayWidth),
-                .height = static_cast<std::uint32_t>(decoded->height),
-                .stride = stride,
+                if (theta == 90) { rotation = detail::Rotation::clockwise90; }
+                else if (theta == 180) { rotation = detail::Rotation::clockwise180; }
+                else if (theta == 270) { rotation = detail::Rotation::clockwise270; }
+
+                // TODO: Mirrored matrices are not handled. The flip is ignored.
+            }
+
+            // Create the Image Buffer for what swscale produces.
+
+            std::uint32_t scaledStride = static_cast<std::uint32_t>(scaledWidth) * 4; // 4 Bytes Per Pixel
+
+            ImageBuffer scaledImageBuffer {
+                .width = static_cast<std::uint32_t>(scaledWidth),
+                .height = static_cast<std::uint32_t>(scaledHeight),
+                .stride = scaledStride,
                 .pixelFormat = PixelFormat::RGBA8
             };
 
             // Resize so the vector owns the memory before the scaler writes into it.
-            imageBuffer.pixels.resize(stride * static_cast<std::uint32_t>(decoded->height));
+            scaledImageBuffer.pixels.resize(scaledStride * static_cast<std::uint32_t>(scaledHeight));
 
             applyColorDefaults(decoded);
 
@@ -100,10 +129,10 @@ namespace thumbbuddy {
             }
             destination->format = AV_PIX_FMT_RGBA;
             destination->color_range = AVCOL_RANGE_JPEG;
-            destination->width = displayWidth;
-            destination->height = decoded->height;
-            destination->data[0] = imageBuffer.pixels.data();
-            destination->linesize[0] = static_cast<int>(stride);
+            destination->width = scaledWidth;
+            destination->height = scaledHeight;
+            destination->data[0] = scaledImageBuffer.pixels.data();
+            destination->linesize[0] = static_cast<int>(scaledStride);
 
             // Perform pixel scaling.
             const int scaleResult = sws_scale_frame(scalerContext.get(), destination.get(), decoded);
@@ -112,7 +141,10 @@ namespace thumbbuddy {
                 return std::nullopt;
             }
 
-            return Frame {frameTimestamp, std::move(imageBuffer) };
+            if (rotation == detail::Rotation::none) {
+                return Frame { frameTimestamp, std::move(scaledImageBuffer) };
+            }
+            return Frame { frameTimestamp, detail::rotate(scaledImageBuffer, rotation) };
         }
 
         // Receives decoded frames until it can return the frame on screen at targetTicks:
